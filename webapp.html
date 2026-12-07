@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Golden Gate Jump</title>
+    <style>
+        :root { font-family: system-ui, sans-serif; color: #20303a; background: #eaf1f2; }
+        * { box-sizing: border-box; }
+        body { min-height: 100vh; margin: 0; display: grid; place-items: center; padding: 20px; }
+        main { width: min(100%, 460px); padding: 22px; border: 1px solid #d5e0e3; border-radius: 20px; background: #fff; box-shadow: 0 18px 48px #24404b20; text-align: center; }
+        h1 { margin: 0; color: #b84732; font-size: clamp(1.8rem, 6vw, 2.5rem); }
+        .intro { margin: 6px 0 14px; color: #52636b; }
+        .hud { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; font-weight: 700; }
+        .score { color: #174f67; }
+        .game-wrap { position: relative; width: 100%; overflow: hidden; border: 3px solid #274a5b; border-radius: 12px; background: #b8d6df; }
+        canvas { display: block; width: 100%; height: auto; touch-action: none; }
+        #message { min-height: 1.5em; margin: 10px 0; color: #40545d; font-weight: 600; }
+        .controls { display: flex; justify-content: center; gap: 14px; }
+        button { border: 0; border-radius: 10px; padding: 11px 18px; background: #b84732; color: #fff; font: inherit; font-weight: 700; cursor: pointer; touch-action: manipulation; }
+        button:hover { background: #963b2a; }
+        button:focus-visible { outline: 3px solid #e5b84f; outline-offset: 3px; }
+        .move-button { min-width: 88px; background: #245b67; font-size: 1.25rem; }
+        .move-button:hover { background: #194650; }
+        .help { margin: 12px 0 0; color: #607078; font-size: .88rem; }
+    </style>
+</head>
+<body>
+    <main>
+        <h1>Golden Gate Jump</h1>
+        <p class="intro">Jump from beam to beam and climb above the fog!</p>
+        <div class="hud"><span>Height: <span class="score" id="score">0</span> m</span><span id="best">Best: 0 m</span></div>
+        <div class="game-wrap">
+            <canvas id="game" width="400" height="600" aria-label="Golden Gate Jump game. Use left and right arrow keys to move. Avoid falling."></canvas>
+        </div>
+        <p id="message" aria-live="polite">Press Start to play.</p>
+        <div class="controls">
+            <button class="move-button" id="left" type="button" aria-label="Move left">←</button>
+            <button id="start" type="button">Start</button>
+            <button class="move-button" id="right" type="button" aria-label="Move right">→</button>
+        </div>
+        <p class="help">Move with ← → or A / D. On a phone, hold the arrow buttons. Your jumper bounces automatically.</p>
+    </main>
+    <script>
+        const canvas = document.querySelector('#game');
+        const ctx = canvas.getContext('2d');
+        const scoreEl = document.querySelector('#score');
+        const bestEl = document.querySelector('#best');
+        const messageEl = document.querySelector('#message');
+        const startButton = document.querySelector('#start');
+        const W = canvas.width;
+        const H = canvas.height;
+        const keys = { left: false, right: false };
+        let player;
+        let platforms;
+        let score = 0;
+        let best = Number(localStorage.getItem('goldenGateJumpBest') || 0);
+        let playing = false;
+        let lastTime = 0;
+        let animationId = 0;
+
+        bestEl.textContent = `Best: ${best} m`;
+
+        function drawBackground() {
+            const sky = ctx.createLinearGradient(0, 0, 0, H);
+            sky.addColorStop(0, '#91c5d4');
+            sky.addColorStop(.64, '#d8e8e8');
+            sky.addColorStop(1, '#f0e5d2');
+            ctx.fillStyle = sky;
+            ctx.fillRect(0, 0, W, H);
+
+            // Distant hills and water
+            ctx.fillStyle = '#7eabb3';
+            ctx.beginPath(); ctx.moveTo(0, 320); ctx.quadraticCurveTo(90, 260, 175, 325); ctx.lineTo(250, 325); ctx.quadraticCurveTo(320, 270, 400, 315); ctx.lineTo(400, H); ctx.lineTo(0, H); ctx.fill();
+            ctx.fillStyle = '#6ba4b4'; ctx.fillRect(0, 390, W, 210);
+            ctx.strokeStyle = '#a6cbd1'; ctx.lineWidth = 2;
+            for (let y = 418; y < H; y += 34) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+
+            // Golden Gate towers and suspension cables
+            ctx.strokeStyle = '#c54d35'; ctx.lineWidth = 7;
+            ctx.beginPath(); ctx.moveTo(72, 0); ctx.lineTo(72, H); ctx.moveTo(328, 0); ctx.lineTo(328, H); ctx.stroke();
+            ctx.fillStyle = '#b84732';
+            ctx.fillRect(54, 140, 36, 12); ctx.fillRect(310, 140, 36, 12);
+            ctx.strokeStyle = '#b84732'; ctx.lineWidth = 3;
+            ctx.beginPath(); ctx.moveTo(0, 120); ctx.quadraticCurveTo(200, 270, 400, 120); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(0, 128); ctx.quadraticCurveTo(200, 278, 400, 128); ctx.stroke();
+            ctx.strokeStyle = '#d56b50'; ctx.lineWidth = 1.5;
+            for (let x = 18; x < W; x += 28) {
+                const t = x / W;
+                const y = 120 + 150 * (1 - Math.pow((t - .5) * 2, 2));
+                ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, y + 65); ctx.stroke();
+            }
+        }
+
+        function drawPlatform(p) {
+            ctx.fillStyle = '#a33e2d';
+            ctx.fillRect(p.x, p.y, p.w, 11);
+            ctx.fillStyle = '#e7b35b';
+            ctx.fillRect(p.x, p.y + 8, p.w, 4);
+            ctx.fillStyle = '#f1d9a9';
+            for (let x = p.x + 10; x < p.x + p.w; x += 24) ctx.fillRect(x, p.y + 2, 3, 5);
+        }
+
+        function drawPlayer() {
+            // Small jumper in a red jacket and yellow helmet
+            ctx.fillStyle = '#243b48'; ctx.fillRect(player.x + 5, player.y + 25, 22, 8);
+            ctx.fillStyle = '#e4bd84'; ctx.beginPath(); ctx.arc(player.x + 16, player.y + 13, 10, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = '#e0b544'; ctx.beginPath(); ctx.arc(player.x + 16, player.y + 9, 11, Math.PI, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = '#c34a35'; ctx.fillRect(player.x + 5, player.y + 21, 22, 18);
+            ctx.fillStyle = '#fff1bd'; ctx.fillRect(player.x + 14, player.y + 22, 4, 15);
+            ctx.strokeStyle = '#263f4a'; ctx.lineWidth = 4;
+            ctx.beginPath(); ctx.moveTo(player.x + 8, player.y + 38); ctx.lineTo(player.x + 5, player.y + 44); ctx.moveTo(player.x + 24, player.y + 38); ctx.lineTo(player.x + 27, player.y + 44); ctx.stroke();
+        }
+
+        function draw() {
+            drawBackground();
+            platforms.forEach(drawPlatform);
+            drawPlayer();
+            if (!playing) {
+                ctx.fillStyle = 'rgba(21, 44, 55, .46)'; ctx.fillRect(0, 0, W, H);
+                ctx.fillStyle = '#fff'; ctx.textAlign = 'center';
+                ctx.font = '700 26px system-ui'; ctx.fillText(score ? 'Run over!' : 'Golden Gate Jump', W / 2, H / 2 - 12);
+                ctx.font = '16px system-ui'; ctx.fillText(score ? `You climbed ${score} m` : 'Press Start to begin', W / 2, H / 2 + 20);
+            }
+        }
+
+        function makePlatform(y) {
+            const width = 68 + Math.random() * 32;
+            return { x: 12 + Math.random() * (W - width - 24), y, w: width };
+        }
+
+        function resetGame() {
+            score = 0;
+            scoreEl.textContent = '0';
+            player = { x: W / 2 - 16, y: H - 112, w: 32, h: 44, vy: -7.6, vx: 0 };
+            platforms = [{ x: W / 2 - 65, y: H - 48, w: 130 }];
+            for (let y = H - 125; y > -H; y -= 82) platforms.push(makePlatform(y));
+            playing = true;
+            lastTime = 0;
+            messageEl.textContent = 'Keep jumping—don’t fall below the screen!';
+            startButton.textContent = 'Restart';
+            cancelAnimationFrame(animationId);
+            animationId = requestAnimationFrame(loop);
+        }
+
+        function finishGame() {
+            playing = false;
+            if (score > best) {
+                best = score;
+                localStorage.setItem('goldenGateJumpBest', best);
+                bestEl.textContent = `Best: ${best} m`;
+            }
+            messageEl.textContent = `Run over! You climbed ${score} m. Press Restart to try again.`;
+            draw();
+        }
+
+        function loop(time) {
+            if (!playing) return;
+            const dt = Math.min((time - (lastTime || time)) / 16.67, 2);
+            lastTime = time;
+            const previousBottom = player.y + player.h;
+            player.vx = (keys.right ? 4.2 : 0) - (keys.left ? 4.2 : 0);
+            player.x += player.vx * dt;
+            if (player.x > W) player.x = -player.w;
+            if (player.x + player.w < 0) player.x = W;
+            player.vy += .28 * dt;
+            player.y += player.vy * dt;
+
+            if (player.vy > 0) {
+                for (const p of platforms) {
+                    if (previousBottom <= p.y + 4 && player.y + player.h >= p.y && player.x + player.w - 5 > p.x && player.x + 5 < p.x + p.w) {
+                        player.vy = -8.1;
+                        break;
+                    }
+                }
+            }
+
+            if (player.y < 220) {
+                const shift = 220 - player.y;
+                player.y = 220;
+                platforms.forEach(p => p.y += shift);
+                score += Math.floor(shift / 5);
+                scoreEl.textContent = score;
+            }
+            platforms = platforms.filter(p => p.y < H + 20);
+            while (platforms.length < 9) {
+                const highest = Math.min(...platforms.map(p => p.y));
+                platforms.push(makePlatform(highest - (78 + Math.random() * 20)));
+            }
+            if (player.y > H) { finishGame(); return; }
+            draw();
+            animationId = requestAnimationFrame(loop);
+        }
+
+        function setControl(side, pressed) { keys[side] = pressed; }
+        document.addEventListener('keydown', event => {
+            if (['ArrowLeft', 'ArrowRight', 'a', 'A', 'd', 'D'].includes(event.key)) event.preventDefault();
+            if (event.key === 'ArrowLeft' || event.key.toLowerCase() === 'a') setControl('left', true);
+            if (event.key === 'ArrowRight' || event.key.toLowerCase() === 'd') setControl('right', true);
+            if (!playing && (event.key === 'Enter' || event.key === ' ')) resetGame();
+        });
+        document.addEventListener('keyup', event => {
+            if (event.key === 'ArrowLeft' || event.key.toLowerCase() === 'a') setControl('left', false);
+            if (event.key === 'ArrowRight' || event.key.toLowerCase() === 'd') setControl('right', false);
+        });
+        window.addEventListener('blur', () => { keys.left = false; keys.right = false; });
+        for (const [id, side] of [['left', 'left'], ['right', 'right']]) {
+            const button = document.querySelector(`#${id}`);
+            button.addEventListener('pointerdown', event => { event.preventDefault(); setControl(side, true); });
+            for (const type of ['pointerup', 'pointerleave', 'pointercancel']) button.addEventListener(type, () => setControl(side, false));
+        }
+        startButton.addEventListener('click', resetGame);
+
+        player = { x: W / 2 - 16, y: H - 112, w: 32, h: 44, vy: 0, vx: 0 };
+        platforms = [{ x: W / 2 - 65, y: H - 48, w: 130 }];
+        for (let y = H - 125; y > -H; y -= 82) platforms.push(makePlatform(y));
+        draw();
+    </script>
+</body>
+</html>
